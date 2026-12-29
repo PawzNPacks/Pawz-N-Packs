@@ -5,6 +5,7 @@
 <meta name="theme-color" content="#172b58">
 <title>Pokémon Card Vault Online</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <style>
 :root{--bg:#f3f6fc;--panel:#fff;--ink:#18243b;--muted:#68758e;--line:#e1e7f0;--blue:#3157c8;--navy:#172b58;--green:#13845b;--red:#b52c36}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
@@ -50,7 +51,23 @@ h2{font-size:18px;margin:0 0 13px}h3{font-size:15px;margin:0 0 9px}.muted{color:
 <div class="panel"><h2>Cloud sync</h2><p class="muted">Signed-in data is stored in your Supabase account. Add a card or take a photo on your phone, then sign in with the same account on your computer to see it there.</p><p class="muted">Tip: add each physical single as its own card record (quantity 1) so you can track its individual cost and sale.</p></div>
 </section>
 <section id="inventory" class="view hidden"><div class="panel"><div class="top-actions" style="justify-content:space-between"><h2>Card inventory</h2><input id="search" placeholder="Search name, set, number or ID" style="max-width:320px"></div><div class="tablewrap"><table><thead><tr><th>Photo</th><th>Card</th><th>Set / No.</th><th>Condition</th><th>Cost</th><th>Market</th><th>Status</th><th></th></tr></thead><tbody id="inventoryRows"></tbody></table></div></div></section>
-<section id="add" class="view hidden"><div class="panel"><h2>Add a card copy</h2><form id="cardForm"><div class="grid">
+<section id="add" class="view hidden">
+<div class="panel">
+<h2>Scan a Pokémon card</h2>
+<p class="muted">Take a clear photo of the card front or upload an image. The scanner reads the text, searches the card catalog, and tries to retrieve TCGplayer market pricing. Always confirm the match and finish/condition before saving.</p>
+<div class="grid">
+<div class="field"><label>Card photo</label><input id="scanPhoto" type="file" accept="image/*" capture="environment"></div>
+<div class="field"><label>Detected card name (edit if needed)</label><input id="scanName" placeholder="Detected name will appear here"></div>
+</div>
+<div class="actions"><button type="button" class="primary" id="scanReadBtn">1. Read card photo</button><button type="button" id="scanSearchBtn">2. Search card catalog</button></div>
+<div id="scanMsg" class="notice hidden" aria-live="polite"></div>
+<div class="grid" style="margin-top:12px">
+<div class="field"><label>Possible card matches</label><select id="scanMatches"><option value="">Scan a card and search first</option></select></div>
+<div class="field"><label>Market price variant</label><select id="scanVariant"><option value="normal">Normal</option><option value="reverse-holofoil">Reverse holo</option><option value="holofoil">Holofoil</option></select></div>
+</div>
+<div id="scanResult" class="notice hidden"></div>
+</div>
+<div class="panel"><h2>Add a card copy</h2><form id="cardForm"><div class="grid">
 <div class="field"><label>Card ID (unique)</label><input name="card_id" required placeholder="POK-0001"></div>
 <div class="field"><label>Card name</label><input name="name" required placeholder="Umbreon V"></div>
 <div class="field"><label>Set</label><input name="set_name" placeholder="Evolving Skies"></div>
@@ -68,7 +85,7 @@ h2{font-size:18px;margin:0 0 13px}h3{font-size:15px;margin:0 0 9px}.muted{color:
 <div class="field"><label>Front photo (use phone camera)</label><input name="front_photo" type="file" accept="image/*" capture="environment"></div>
 <div class="field"><label>Back photo (use phone camera)</label><input name="back_photo" type="file" accept="image/*" capture="environment"></div>
 <div class="field"><label>Notes</label><textarea name="notes"></textarea></div>
-</div><div class="actions"><button class="primary" id="saveCardBtn">Save card to cloud</button><button type="reset">Clear form</button></div></form><div id="cardMsg" class="notice hidden"></div></div></section>
+</div><div class="actions"><button class="primary" id="saveCardBtn">Save card to cloud</button><button type="reset">Clear form</button></div></form><div id="cardMsg" class="notice hidden"></div></div></div></section>
 <section id="sales" class="view hidden"><div class="panel"><h2>Record a sale</h2><form id="saleForm"><div class="grid">
 <div class="field"><label>Card</label><select name="card_id" id="saleCard" required></select></div>
 <div class="field"><label>Sale date</label><input name="sale_date" type="date" required></div>
@@ -149,6 +166,69 @@ $('copyListing').onclick=()=>navigator.clipboard?.writeText('TITLE\n'+$('listing
 function download(name,content,type){const a=document.createElement('a'),u=URL.createObjectURL(new Blob([content],{type}));a.href=u;a.download=name;a.click();URL.revokeObjectURL(u)}
 $('exportBackup').onclick=()=>download('pokemon_vault_backup.json',JSON.stringify({cards,sales,exported_at:new Date().toISOString()},null,2),'application/json');
 $('exportCsv').onclick=()=>{const fields=['card_id','name','set_name','card_number','language','rarity','condition','quantity','purchase_date','source','cost','market_value','storage_location','for_sale','is_sold','front_path','back_path','notes'];const rows=[fields,...cards.map(c=>fields.map(k=>c[k]??''))];const csv=rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(',')).join('\r\n');download('pokemon_inventory.csv',csv,'text/csv')};
+
+// Card scanner: OCR runs in the browser; TCGdex supplies card metadata and TCGplayer market data.
+let scanMatches=[];
+function setField(name,value){const el=document.querySelector(`#cardForm [name="${name}"]`);if(el&&value!==undefined&&value!==null&&value!=='')el.value=String(value)}
+function pickMarketPrice(detail,variant){
+ const p=detail?.pricing?.tcgplayer;
+ if(!p)return null;
+ let v=p[variant];
+ if(!v&&detail.variants_detailed){
+  const aliases=variant==='reverse-holofoil'?['reverse','reverse-holofoil']:variant==='holofoil'?['holo','holofoil']:['normal'];
+  for(const item of detail.variants_detailed){if(aliases.includes(String(item.type||'').toLowerCase())){v=item.pricing?.tcgplayer?.[variant]||item.pricing?.tcgplayer?.normal||item.pricing?.tcgplayer; if(v)break;}}
+ }
+ return v?.marketPrice ?? v?.midPrice ?? null;
+}
+$('scanPhoto').addEventListener('change',()=>{hide($('scanMsg'));hide($('scanResult'));const f=$('scanPhoto').files[0];if(f){const dt=new DataTransfer();dt.items.add(f);$('cardForm').elements.front_photo.files=dt.files;}});
+$('scanReadBtn').onclick=async()=>{
+ const file=$('scanPhoto').files[0];if(!file){notice($('scanMsg'),'Take or upload a clear photo of the front of the card first.',true);return;}
+ if(!window.Tesseract){notice($('scanMsg'),'The text-scanning library did not load. Check your internet connection and reload.',true);return;}
+ $('scanReadBtn').disabled=true;notice($('scanMsg'),'Reading the card photo… this can take a little while on a phone.');
+ try{
+  const result=await Tesseract.recognize(file,'eng');
+  const raw=result.data.text||'';const lines=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+  const cleaned=lines.filter(x=>!/(pokemon|\bHP\b|weakness|resistance|retreat|illustrator|©|copyright|\d+\/\d+)/i.test(x));
+  let guess=cleaned.find(x=>/[A-Za-z]{3,}/.test(x)&&x.length<32)||lines.find(x=>/[A-Za-z]{3,}/.test(x)&&x.length<32)||'';
+  guess=guess.replace(/[^A-Za-z0-9'’ .-]/g,' ').replace(/\s+/g,' ').trim();
+  $('scanName').value=guess;
+  const num=raw.match(/\b([A-Z]{0,3}\d{1,3})\s*\/\s*([A-Z]{0,3}\d{1,3})\b/i);
+  if(num)setField('card_number',num[0].replace(/\s/g,''));
+  notice($('scanMsg'),guess?`Text read. Detected name: ${guess}. Check it, then search the catalog.`:'Photo read, but the name was unclear. Type the card name above and search.');
+ }catch(e){notice($('scanMsg'),'Could not read this photo. Try brighter lighting, a straight-on photo, or type the name manually.',true)}
+ finally{$('scanReadBtn').disabled=false;}
+};
+$('scanSearchBtn').onclick=async()=>{
+ const name=$('scanName').value.trim();if(!name){notice($('scanMsg'),'Enter the Pokémon/card name first.',true);return;}
+ $('scanSearchBtn').disabled=true;notice($('scanMsg'),'Searching the Pokémon card catalog…');
+ try{
+  const url='https://api.tcgdex.net/v2/en/cards?name='+encodeURIComponent(name)+'&pagination:itemsPerPage=30';
+  const res=await fetch(url);if(!res.ok)throw new Error('Card catalog is temporarily unavailable.');
+  const list=await res.json();scanMatches=Array.isArray(list)?list:[];
+  if(!scanMatches.length){notice($('scanMsg'),'No exact catalog matches found. Try a shorter or corrected card name.',true);$('scanMatches').innerHTML='<option value="">No matches</option>';return;}
+  $('scanMatches').innerHTML=scanMatches.map((c,i)=>`<option value="${i}">${esc(c.name)} — ${esc(c.id)}</option>`).join('');
+  notice($('scanMsg'),`Found ${scanMatches.length} possible matches. Select the correct set/printing below.`);
+  await loadScanMatch(0);
+ }catch(e){notice($('scanMsg'),e.message||'Search failed. You can still enter the card manually.',true)}
+ finally{$('scanSearchBtn').disabled=false;}
+};
+async function loadScanMatch(index){
+ const brief=scanMatches[index];if(!brief)return;
+ notice($('scanResult'),'Loading card details and TCGplayer pricing…');
+ try{
+  const res=await fetch('https://api.tcgdex.net/v2/en/cards/'+encodeURIComponent(brief.id));if(!res.ok)throw new Error('Could not load this card detail.');
+  const d=await res.json();
+  setField('name',d.name);setField('set_name',d.set?.name);setField('card_number',d.localId);setField('rarity',d.rarity);
+  const variant=$('scanVariant').value;const price=pickMarketPrice(d,variant);
+  if(price!==null)setField('market_value',price);
+  const setId=d.set?.id||'';const number=d.localId||'';
+  $('scanResult').textContent=price!==null?`${d.name} · ${d.set?.name||'Set unknown'} · #${number} · TCGplayer ${variant} market: ${money(price)}. Price updated: ${d.pricing?.tcgplayer?.updated||'date not supplied'}. Review the card match and price before saving.`:`${d.name} · ${d.set?.name||'Set unknown'} · #${number}. No TCGplayer price was available for this printing/variant. You can enter market value manually.`;
+  $('scanResult').classList.remove('hidden','error');
+ }catch(e){notice($('scanResult'),e.message||'Could not retrieve card details.',true)}
+}
+$('scanMatches').onchange=()=>loadScanMatch(Number($('scanMatches').value));
+$('scanVariant').onchange=()=>{if(scanMatches.length)loadScanMatch(Number($('scanMatches').value||0));};
+
 init();
 </script>
 </body></html>
