@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#172b58">
+<title>Pokémon Card Vault Online</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--bg:#f3f6fc;--panel:#fff;--ink:#18243b;--muted:#68758e;--line:#e1e7f0;--blue:#3157c8;--navy:#172b58;--green:#13845b;--red:#b52c36}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+header{background:var(--navy);color:#fff;padding:18px max(16px,calc((100vw - 1180px)/2));display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header h1{font-size:20px;margin:0}header small{color:#d5def5}.wrap{max-width:1180px;margin:20px auto;padding:0 14px}
+button,.tab{border:0;border-radius:10px;padding:10px 14px;background:#e7ecf8;color:#23375f;font-weight:650;cursor:pointer;font:inherit}
+button.primary,.tab.active{background:var(--blue);color:#fff}button.danger{background:#ffeaeb;color:#9d2029}button:disabled{opacity:.55;cursor:not-allowed}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:17px;margin-bottom:15px;box-shadow:0 4px 18px #1c32600a}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px}
+.metric span{display:block;color:var(--muted);font-size:13px}.metric strong{font-size:24px}.field{display:flex;flex-direction:column;gap:5px}.field label{font-size:13px;font-weight:650;color:#42506b}
+input,select,textarea{width:100%;padding:10px 11px;border:1px solid #d6ddea;border-radius:9px;background:#fff;color:var(--ink);font:inherit}textarea{min-height:75px}
+h2{font-size:18px;margin:0 0 13px}h3{font-size:15px;margin:0 0 9px}.muted{color:var(--muted)}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:13px}
+.tablewrap{overflow:auto}table{border-collapse:collapse;width:100%;min-width:720px}th,td{padding:9px;border-bottom:1px solid var(--line);text-align:left;font-size:13px}th{color:#53617c;background:#f8f9fc}
+.photo{width:62px;height:82px;object-fit:contain;background:#f1f3f8;border-radius:7px}.hidden{display:none!important}.pill{display:inline-block;padding:3px 8px;border-radius:20px;background:#e5f5ed;color:#116b49;font-size:12px}.empty{padding:25px;text-align:center;color:var(--muted)}
+#auth{max-width:440px;margin:50px auto}.notice{padding:11px 13px;border-radius:10px;background:#eef3ff;color:#28447d;margin:10px 0}.error{background:#fff0f0;color:#9d2029}.top-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+@media(max-width:600px){header{padding:16px}.wrap{margin:13px auto}.panel{padding:13px}.metric strong{font-size:21px}.tab{padding:9px 11px}}
+</style>
+</head>
+<body>
+<header><div><h1>Pokémon Card Vault</h1><small>Online inventory · cloud photos · sales tracking</small></div><div class="top-actions"><small id="userLabel">Not signed in</small><button id="signOut" class="hidden">Sign out</button></div></header>
+<main class="wrap">
+<section id="setup" class="panel hidden"><h2>Connect your Supabase project</h2><p>Open <code>config.js</code> and add your Supabase Project URL and anon/public key. Then reload this page.</p></section>
+<section id="auth" class="panel hidden">
+<h2 id="authTitle">Sign in to your Vault</h2>
+<p class="muted">Your account keeps your cards and photos synced between your phone and computer.</p>
+<div class="field"><label>Email</label><input id="email" type="email" autocomplete="email" placeholder="you@example.com"></div>
+<div class="field" style="margin-top:10px"><label>Password</label><input id="password" type="password" autocomplete="current-password" placeholder="At least 6 characters"></div>
+<div class="actions"><button class="primary" id="signInBtn">Sign in</button><button id="signUpBtn">Create account</button></div>
+<div id="authMsg" class="notice hidden"></div>
+</section>
+<section id="app" class="hidden">
+<nav>
+<button class="tab active" data-tab="dashboard">Dashboard</button><button class="tab" data-tab="inventory">Inventory</button><button class="tab" data-tab="add">Add Card</button><button class="tab" data-tab="sales">Record Sale</button><button class="tab" data-tab="listing">eBay Listing</button><button class="tab" data-tab="backup">Backup</button>
+</nav>
+<section id="dashboard" class="view">
+<div class="metrics">
+<div class="panel metric"><span>Cards in stock</span><strong id="mCards">0</strong></div>
+<div class="panel metric"><span>Inventory cost</span><strong id="mCost">$0.00</strong></div>
+<div class="panel metric"><span>Estimated market value</span><strong id="mValue">$0.00</strong></div>
+<div class="panel metric"><span>Realized profit</span><strong id="mProfit">$0.00</strong></div>
+</div>
+<div class="panel"><h2>Recent inventory</h2><div id="recent" class="empty">Your cards will appear here.</div></div>
+<div class="panel"><h2>Cloud sync</h2><p class="muted">Signed-in data is stored in your Supabase account. Add a card or take a photo on your phone, then sign in with the same account on your computer to see it there.</p><p class="muted">Tip: add each physical single as its own card record (quantity 1) so you can track its individual cost and sale.</p></div>
+</section>
+<section id="inventory" class="view hidden"><div class="panel"><div class="top-actions" style="justify-content:space-between"><h2>Card inventory</h2><input id="search" placeholder="Search name, set, number or ID" style="max-width:320px"></div><div class="tablewrap"><table><thead><tr><th>Photo</th><th>Card</th><th>Set / No.</th><th>Condition</th><th>Cost</th><th>Market</th><th>Status</th><th></th></tr></thead><tbody id="inventoryRows"></tbody></table></div></div></section>
+<section id="add" class="view hidden"><div class="panel"><h2>Add a card copy</h2><form id="cardForm"><div class="grid">
+<div class="field"><label>Card ID (unique)</label><input name="card_id" required placeholder="POK-0001"></div>
+<div class="field"><label>Card name</label><input name="name" required placeholder="Umbreon V"></div>
+<div class="field"><label>Set</label><input name="set_name" placeholder="Evolving Skies"></div>
+<div class="field"><label>Card number</label><input name="card_number" placeholder="189/203"></div>
+<div class="field"><label>Language</label><select name="language"><option>English</option><option>Japanese</option><option>Korean</option><option>Chinese</option><option>Other</option></select></div>
+<div class="field"><label>Rarity</label><input name="rarity"></div>
+<div class="field"><label>Condition</label><select name="condition"><option>NM</option><option>LP</option><option>MP</option><option>HP</option><option>Damaged</option></select></div>
+<div class="field"><label>Quantity</label><input name="quantity" type="number" min="1" value="1"></div>
+<div class="field"><label>Purchase date</label><input name="purchase_date" type="date"></div>
+<div class="field"><label>Purchase source</label><input name="source" placeholder="Whatnot, eBay, card show..."></div>
+<div class="field"><label>Cost per card ($)</label><input name="cost" type="number" min="0" step=".01" required></div>
+<div class="field"><label>Current market value ($)</label><input name="market_value" type="number" min="0" step=".01"></div>
+<div class="field"><label>Storage location</label><input name="storage_location" placeholder="Binder 1 / Toploader box"></div>
+<div class="field"><label>For sale?</label><select name="for_sale"><option value="true">Yes</option><option value="false">No</option></select></div>
+<div class="field"><label>Front photo (use phone camera)</label><input name="front_photo" type="file" accept="image/*" capture="environment"></div>
+<div class="field"><label>Back photo (use phone camera)</label><input name="back_photo" type="file" accept="image/*" capture="environment"></div>
+<div class="field"><label>Notes</label><textarea name="notes"></textarea></div>
+</div><div class="actions"><button class="primary" id="saveCardBtn">Save card to cloud</button><button type="reset">Clear form</button></div></form><div id="cardMsg" class="notice hidden"></div></div></section>
+<section id="sales" class="view hidden"><div class="panel"><h2>Record a sale</h2><form id="saleForm"><div class="grid">
+<div class="field"><label>Card</label><select name="card_id" id="saleCard" required></select></div>
+<div class="field"><label>Sale date</label><input name="sale_date" type="date" required></div>
+<div class="field"><label>Platform</label><select name="platform"><option>eBay</option><option>Whatnot</option><option>Facebook Marketplace</option><option>Card Show</option><option>Local / In Person</option><option>Other</option></select></div>
+<div class="field"><label>Sale price ($)</label><input name="price" type="number" min="0" step=".01" required></div>
+<div class="field"><label>Selling fees ($)</label><input name="fees" type="number" min="0" step=".01" value="0"></div>
+<div class="field"><label>Shipping you paid ($)</label><input name="shipping" type="number" min="0" step=".01" value="0"></div>
+<div class="field"><label>Other costs ($)</label><input name="other_costs" type="number" min="0" step=".01" value="0"></div>
+<div class="field"><label>Order / listing ID</label><input name="order_ref"></div>
+</div><div class="actions"><button class="primary">Save sale & update inventory</button></div></form><div id="saleMsg" class="notice hidden"></div></div>
+<div class="panel"><h2>Sales history</h2><div class="tablewrap"><table><thead><tr><th>Date</th><th>Card</th><th>Platform</th><th>Sale</th><th>Net profit</th></tr></thead><tbody id="salesRows"></tbody></table></div></div></section>
+<section id="listing" class="view hidden"><div class="panel"><h2>eBay listing helper</h2><div class="grid"><div class="field"><label>In-stock card</label><select id="listingCard"></select></div><div class="field"><label>Asking price ($)</label><input id="askPrice" type="number" min="0" step=".01"></div></div><div class="actions"><button class="primary" id="makeListing">Generate listing text</button><button id="copyListing">Copy listing</button></div><div class="field" style="margin-top:12px"><label>Title</label><input id="listingTitle"></div><div class="field" style="margin-top:10px"><label>Description</label><textarea id="listingDesc" rows="7"></textarea></div></div></section>
+<section id="backup" class="view hidden"><div class="panel"><h2>Backup your inventory</h2><p class="muted">Download a copy of your card and sales records. Photo files remain safely stored in your cloud account; this JSON export includes card records and photo storage paths.</p><div class="actions"><button class="primary" id="exportBackup">Download JSON backup</button><button id="exportCsv">Export inventory CSV</button></div></div></section>
+</section>
+</main>
+<script src="./config.js"></script>
+<script>
+const $=id=>document.getElementById(id), money=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(Number(n||0)), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let sbClient=null,user=null,cards=[],sales=[],signedUrls={};
+function notice(el,msg,isError=false){el.textContent=msg;el.classList.remove('hidden');el.classList.toggle('error',isError)}
+function hide(el){el.classList.add('hidden')}
+function showTab(name){document.querySelectorAll('.view').forEach(x=>x.classList.add('hidden'));$(name).classList.remove('hidden');document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.tab===name));}
+document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
+function configReady(){return window.VAULT_CONFIG&&VAULT_CONFIG.url&&VAULT_CONFIG.anonKey&&!VAULT_CONFIG.url.includes('YOUR_')&&!VAULT_CONFIG.anonKey.includes('YOUR_')}
+async function init(){
+ if(!configReady()){$('setup').classList.remove('hidden');return}
+ sbClient=window.supabase.createClient(VAULT_CONFIG.url,VAULT_CONFIG.anonKey);
+ const {data:{session}}=await sbClient.auth.getSession();
+ if(session){user=session.user;await enterApp()}
+ else{$('auth').classList.remove('hidden')}
+ sbClient.auth.onAuthStateChange(async(_event,session)=>{if(session){user=session.user;await enterApp()}else{user=null;$('app').classList.add('hidden');$('auth').classList.remove('hidden');$('signOut').classList.add('hidden');$('userLabel').textContent='Not signed in'}});
+}
+async function enterApp(){
+ $('auth').classList.add('hidden');$('app').classList.remove('hidden');$('signOut').classList.remove('hidden');$('userLabel').textContent=user.email||'Signed in';await loadData();
+}
+$('signInBtn').onclick=async()=>{hide($('authMsg'));let {error}=await sbClient.auth.signInWithPassword({email:$('email').value,password:$('password').value});if(error)notice($('authMsg'),error.message,true)};
+$('signUpBtn').onclick=async()=>{hide($('authMsg'));let {data,error}=await sbClient.auth.signUp({email:$('email').value,password:$('password').value});if(error)notice($('authMsg'),error.message,true);else notice($('authMsg'),data.session?'Account created. Signing you in…':'Account created. Check your email to confirm, then sign in.')};
+$('signOut').onclick=async()=>{await sbClient.auth.signOut()};
+async function loadData(){
+ const [c,s]=await Promise.all([sbClient.from('cards').select('*').order('created_at',{ascending:false}),sbClient.from('sales').select('*').order('sale_date',{ascending:false})]);
+ if(c.error||s.error){alert((c.error||s.error).message);return}
+ cards=c.data||[];sales=s.data||[];signedUrls={};
+ for(const card of cards){for(const side of ['front_path','back_path'])if(card[side]){let {data}=await sbClient.storage.from('card-photos').createSignedUrl(card[side],3600);if(data?.signedUrl)signedUrls[card.id+side]=data.signedUrl}}
+ render();
+}
+function active(c){return !c.is_sold}
+function render(){
+ const stock=cards.filter(active),cost=stock.reduce((a,c)=>a+Number(c.cost||0)*Number(c.quantity||1),0),value=stock.reduce((a,c)=>a+Number(c.market_value||0)*Number(c.quantity||1),0),profit=sales.reduce((a,s)=>a+Number(s.profit||0),0);
+ $('mCards').textContent=stock.reduce((a,c)=>a+Number(c.quantity||1),0);$('mCost').textContent=money(cost);$('mValue').textContent=money(value);$('mProfit').textContent=money(profit);
+ $('recent').innerHTML=stock.length?'<div class="tablewrap"><table><thead><tr><th>Card</th><th>Set</th><th>Cost</th><th>Market</th></tr></thead><tbody>'+stock.slice(0,6).map(c=>`<tr><td>${esc(c.name)}</td><td>${esc(c.set_name)}</td><td>${money(c.cost)}</td><td>${money(c.market_value)}</td></tr>`).join('')+'</tbody></table></div>':'<div class="empty">Add your first card to get started.</div>';
+ const q=($('search').value||'').toLowerCase();let rows=cards.filter(c=>[c.card_id,c.name,c.set_name,c.card_number].join(' ').toLowerCase().includes(q));
+ $('inventoryRows').innerHTML=rows.map(c=>`<tr><td>${signedUrls[c.id+'front_path']?`<img class="photo" src="${signedUrls[c.id+'front_path']}">`:'—'}</td><td><b>${esc(c.name)}</b><br><small>${esc(c.card_id)}</small></td><td>${esc(c.set_name)}<br>${esc(c.card_number)}</td><td>${esc(c.condition)}</td><td>${money(c.cost)}</td><td>${money(c.market_value)}</td><td>${c.is_sold?'<span style="color:#a22">Sold</span>':'<span class="pill">In stock</span>'}</td><td><button class="danger" onclick="deleteCard('${c.id}')">Delete</button></td></tr>`).join('');
+ const inStock=cards.filter(active);const opts=inStock.map(c=>`<option value="${c.id}">${esc(c.card_id)} — ${esc(c.name)}</option>`).join('');$('saleCard').innerHTML=opts;$('listingCard').innerHTML=opts;
+ $('salesRows').innerHTML=sales.map(s=>`<tr><td>${esc(s.sale_date)}</td><td>${esc(s.card_name)}<br><small>${esc(s.card_code)}</small></td><td>${esc(s.platform)}</td><td>${money(s.price)}</td><td>${money(s.profit)}</td></tr>`).join('');
+}
+window.deleteCard=async id=>{if(!confirm('Delete this card record? This does not automatically remove its stored photos.'))return;let {error}=await sbClient.from('cards').delete().eq('id',id);if(error)alert(error.message);else await loadData()};
+$('search').oninput=render;
+async function uploadPhoto(file,cardId,side){if(!file)return null;const ext=(file.name.split('.').pop()||'jpg').toLowerCase().replace(/[^a-z0-9]/g,'')||'jpg';const path=`${user.id}/${cardId}/${side}-${Date.now()}.${ext}`;const {error}=await sbClient.storage.from('card-photos').upload(path,file,{upsert:false,contentType:file.type||'image/jpeg'});if(error)throw error;return path}
+$('cardForm').onsubmit=async e=>{
+ e.preventDefault();const f=e.target,fd=new FormData(f);$('saveCardBtn').disabled=true;hide($('cardMsg'));
+ try{
+  const cardId=String(fd.get('card_id')).trim();if(cards.some(c=>c.card_id.toLowerCase()===cardId.toLowerCase()))throw new Error('That Card ID already exists. Use a unique ID for every physical copy.');
+  const id=crypto.randomUUID();const front=await uploadPhoto(f.elements.front_photo.files[0],id,'front');const back=await uploadPhoto(f.elements.back_photo.files[0],id,'back');
+  const row={id,user_id:user.id,card_id:cardId,name:fd.get('name'),set_name:fd.get('set_name'),card_number:fd.get('card_number'),language:fd.get('language'),rarity:fd.get('rarity'),condition:fd.get('condition'),quantity:Number(fd.get('quantity')||1),purchase_date:fd.get('purchase_date')||null,source:fd.get('source'),cost:Number(fd.get('cost')||0),market_value:Number(fd.get('market_value')||0),storage_location:fd.get('storage_location'),for_sale:fd.get('for_sale')==='true',notes:fd.get('notes'),front_path:front,back_path:back,is_sold:false};
+  const {error}=await sbClient.from('cards').insert(row);if(error)throw error;f.reset();notice($('cardMsg'),'Card saved to your online vault.');await loadData();showTab('inventory');
+ }catch(err){notice($('cardMsg'),err.message||String(err),true)}finally{$('saveCardBtn').disabled=false}
+};
+$('saleForm').onsubmit=async e=>{
+ e.preventDefault();const f=e.target,fd=new FormData(f),card=cards.find(c=>c.id===fd.get('card_id'));if(!card||card.is_sold){notice($('saleMsg'),'Choose an in-stock card.',true);return}
+ const price=Number(fd.get('price')),fees=Number(fd.get('fees')||0),shipping=Number(fd.get('shipping')||0),other=Number(fd.get('other_costs')||0),profit=price-fees-shipping-other-Number(card.cost||0);
+ const sale={user_id:user.id,card_id:card.id,card_code:card.card_id,card_name:card.name,sale_date:fd.get('sale_date'),platform:fd.get('platform'),price,fees,shipping,other_costs:other,cost:Number(card.cost||0),profit,order_ref:fd.get('order_ref')};
+ let {error}=await sbClient.from('sales').insert(sale);if(error){notice($('saleMsg'),error.message,true);return}
+ let upd=await sbClient.from('cards').update({is_sold:true}).eq('id',card.id);if(upd.error){notice($('saleMsg'),'Sale saved, but card status update failed: '+upd.error.message,true);return}
+ f.reset();notice($('saleMsg'),'Sale saved and card marked sold.');await loadData();
+};
+$('makeListing').onclick=()=>{const c=cards.find(x=>x.id===$('listingCard').value);if(!c)return;const p=$('askPrice').value||c.market_value||'';$('listingTitle').value=[c.name,c.set_name,c.card_number,c.language,c.condition,'Pokémon TCG'].filter(Boolean).join(' ').slice(0,80);$('listingDesc').value=`Pokémon TCG ${c.name}\nSet: ${c.set_name}\nCard number: ${c.card_number}\nLanguage: ${c.language}\nCondition: ${c.condition}\n\nPlease review all photos for condition. Card will be securely packaged.\nAsking price: ${p?money(p):'Enter price'}`};
+$('copyListing').onclick=()=>navigator.clipboard?.writeText('TITLE\n'+$('listingTitle').value+'\n\nDESCRIPTION\n'+$('listingDesc').value).then(()=>alert('Listing text copied.'));
+function download(name,content,type){const a=document.createElement('a'),u=URL.createObjectURL(new Blob([content],{type}));a.href=u;a.download=name;a.click();URL.revokeObjectURL(u)}
+$('exportBackup').onclick=()=>download('pokemon_vault_backup.json',JSON.stringify({cards,sales,exported_at:new Date().toISOString()},null,2),'application/json');
+$('exportCsv').onclick=()=>{const fields=['card_id','name','set_name','card_number','language','rarity','condition','quantity','purchase_date','source','cost','market_value','storage_location','for_sale','is_sold','front_path','back_path','notes'];const rows=[fields,...cards.map(c=>fields.map(k=>c[k]??''))];const csv=rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(',')).join('\r\n');download('pokemon_inventory.csv',csv,'text/csv')};
+init();
+</script>
+</body></html>
